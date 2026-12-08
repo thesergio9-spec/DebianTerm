@@ -166,7 +166,8 @@ public final class VerifyAll {
         testDesktopCleanupAndLiveVncResize();
         testPowerAndResourceOptimizations();
         testSingleShotRootProbeAndCache();
-        System.out.println("ALL 32 VERIFICATION TESTS PASSED.");
+        testMouseTrackingMutualExclusionAndScrollSelectionContract();
+        System.out.println("ALL 33 VERIFICATION TESTS PASSED.");
     }
 
     private static void testDecset2026() {
@@ -2469,8 +2470,13 @@ public final class VerifyAll {
                 for (String c : cands) {
                     if (c.startsWith("/")) {
                         Path cp = Paths.get(c);
-                        if (Files.exists(cp) && realTarget.equals(cp.toRealPath().toString())) {
-                            canonHits++;
+                        if (Files.exists(cp)) {
+                            try {
+                                if (realTarget.equals(cp.toRealPath().toString())) {
+                                    canonHits++;
+                                }
+                            } catch (java.io.IOException ignored) {
+                            }
                         }
                     }
                 }
@@ -2496,6 +2502,43 @@ public final class VerifyAll {
         }
 
         System.out.println("[PASS] Test 32: Single-shot unified su probe, root status TTL cache & zero-su Desktop/Phantom reuse");
+    }
+
+    private static void testMouseTrackingMutualExclusionAndScrollSelectionContract() throws Exception {
+        RecordingOutput out = new RecordingOutput();
+        TerminalEmulator em = new TerminalEmulator(out, 80, 24, 10, 20, 2000, new StubSessionClient());
+
+        feed(em, "\033[?1000h");
+        check(em.isMouseTrackingActive(), "DECSET 1000 should enable mouse tracking");
+
+        feed(em, "\033[?1002h");
+        check(em.isMouseTrackingActive(), "DECSET 1002 should enable mouse tracking");
+
+        feed(em, "\033[?1002l");
+        check(!em.isMouseTrackingActive(),
+            "Resetting 1002 after 1000->1002 must leave mouse tracking inactive");
+
+        feed(em, "\033[?1000h\033[?1003h");
+        check(em.isMouseTrackingActive(), "DECSET 1003 should enable mouse tracking");
+
+        feed(em, "\033[?1003l");
+        check(!em.isMouseTrackingActive(),
+            "Resetting 1003 after 1000->1003 must leave mouse tracking inactive");
+
+        feed(em, "\033[3S");
+        check(em.getScrollCounter() == 3,
+            "Full-screen CSI 3S must increment scrollCounter by 3 (got " + em.getScrollCounter() + ")");
+        em.clearScrollCounter();
+        check(em.getScrollCounter() == 0, "clearScrollCounter must reset scrollCounter to 0");
+
+        feed(em, "\033[2;10r\033[2S");
+        check(em.getScrollCounter() == 0,
+            "Partial-margin CSI 2S must not increment scrollCounter (got " + em.getScrollCounter() + ")");
+
+        check(Modifier.isPublic(TerminalView.class.getMethod("getSubRowOffsetPixels").getModifiers()),
+            "TerminalView.getSubRowOffsetPixels must be public");
+
+        System.out.println("[PASS] Test 33: Mouse tracking mutual exclusion, full-screen scrollCounter & sub-row selection offset");
     }
 
     private static String fetchText(String urlStr) throws Exception {

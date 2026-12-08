@@ -139,6 +139,8 @@ public final class TerminalEmulator {
     private static final int DECSET_BIT_SIXEL_DISPLAY_MODE = 1 << 14;
     /** DECSET 1070 - Use private color registers for each Sixel graphic. */
     private static final int DECSET_BIT_SIXEL_PRIVATE_COLOR_REGISTERS = 1 << 15;
+    /** DECSET 1003 - report mouse motion events even with no button pressed. */
+    private static final int DECSET_BIT_MOUSE_TRACKING_ANY_EVENT = 1 << 16;
 
 
     private String mTitle;
@@ -321,11 +323,13 @@ public final class TerminalEmulator {
 
     private void setDecsetinternalBit(int internalBit, boolean set) {
         if (set) {
-            // The mouse modes are mutually exclusive.
-            if (internalBit == DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) {
-                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT, false);
-            } else if (internalBit == DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT) {
-                setDecsetinternalBit(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE, false);
+            // The mouse modes are mutually exclusive per XTerm specification.
+            if (internalBit == DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE
+                || internalBit == DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT
+                || internalBit == DECSET_BIT_MOUSE_TRACKING_ANY_EVENT) {
+                mCurrentDecSetFlags &= ~(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE
+                    | DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT
+                    | DECSET_BIT_MOUSE_TRACKING_ANY_EVENT);
             }
         }
         if (set) {
@@ -355,6 +359,8 @@ public final class TerminalEmulator {
                 return DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE;
             case 1002:
                 return DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT;
+            case 1003:
+                return DECSET_BIT_MOUSE_TRACKING_ANY_EVENT;
             case 1004:
                 return DECSET_BIT_SEND_FOCUS_EVENTS;
             case 1006:
@@ -417,7 +423,9 @@ public final class TerminalEmulator {
         if (row < 1) row = 1;
         if (row > mRows) row = mRows;
 
-        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
+        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED
+            && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)
+            && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT)) {
             // Do not send tracking.
         } else if (isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR)) {
             mSession.write(String.format("\033[<%d;%d;%d" + (pressed ? 'M' : 'm'), mouseButton, column, row));
@@ -551,7 +559,9 @@ public final class TerminalEmulator {
 
     /** If mouse events are being sent as escape codes to the terminal. */
     public boolean isMouseTrackingActive() {
-        return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT);
+        return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE)
+            || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)
+            || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_ANY_EVENT);
     }
 
     private void setDefaultTabStops() {
@@ -2474,7 +2484,10 @@ public final class TerminalEmulator {
     }
 
     private void scrollDownOneLine() {
-        mScrollCounter++;
+        final boolean fullScroll = (mTopMargin == 0 && mBottomMargin == mRows && mLeftMargin == 0 && mRightMargin == mColumns);
+        if (fullScroll) {
+            mScrollCounter++;
+        }
         long currentStyle = getStyle();
         if (mLeftMargin != 0 || mRightMargin != mColumns) {
             // Horizontal margin: Do not put anything into scroll history, just non-margin part of screen up.
@@ -2482,7 +2495,7 @@ public final class TerminalEmulator {
             // .. and blank bottom row between margins:
             mScreen.blockSet(mLeftMargin, mBottomMargin - 1, mRightMargin - mLeftMargin, 1, ' ', currentStyle);
         } else {
-            if (mScreen == mMainBuffer) {
+            if (mScreen == mMainBuffer && mTopMargin == 0 && mBottomMargin == mRows) {
                 mLastScrollOutputNs = System.nanoTime();
             }
             mScreen.scrollDownOneLine(mTopMargin, mBottomMargin, currentStyle);
