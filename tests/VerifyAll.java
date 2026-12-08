@@ -10,6 +10,7 @@ import com.debianchroot.term.ExtraKeysBarView;
 import com.debianchroot.term.PhantomProcessManager;
 import com.debianchroot.term.ProotManager;
 import com.debianchroot.term.RfbClient;
+import com.debianchroot.term.RootContainerManager;
 import com.debianchroot.term.SnippetManager;
 import com.debianchroot.term.SystemRequirements;
 import com.debianchroot.term.TarExtractor;
@@ -169,7 +170,8 @@ public final class VerifyAll {
         testSingleShotRootProbeAndCache();
         testMouseTrackingMutualExclusionAndScrollSelectionContract();
         testDebianUpgradeManager();
-        System.out.println("ALL 34 VERIFICATION TESTS PASSED.");
+        testRootContainerManager();
+        System.out.println("ALL 35 VERIFICATION TESTS PASSED.");
     }
 
     private static void testDecset2026() {
@@ -2680,6 +2682,168 @@ public final class VerifyAll {
             "ChrootManager.getCachedDebianPrettyName must be public");
 
         System.out.println("[PASS] Test 34: In-app DebianUpgradeManager (os-release, 3rd-party repos, sh -n 2-phase, retry & auto-clean backup)");
+    }
+
+    private static void testRootContainerManager() throws Exception {
+        // 1. ID sanitization, uniqueness, path safety, ext4 label
+        check("lab-debian-13".equals(RootContainerManager.sanitizeContainerId("  Lab Debian 13!! ")),
+            "sanitizeContainerId must normalize display names to lowercase slug");
+        check("debian-box".equals(RootContainerManager.sanitizeContainerId("///...")),
+            "sanitizeContainerId must fall back to debian-box on empty/invalid input");
+        check(RootContainerManager.isValidContainerId("deb13-lab_1"),
+            "Valid container ID should pass");
+        check(!RootContainerManager.isValidContainerId("../etc")
+            && !RootContainerManager.isValidContainerId("bad;rm")
+            && !RootContainerManager.isValidContainerId("-leading"),
+            "Invalid container IDs must be rejected");
+        check(RootContainerManager.buildExt4Label("very-long-container-name-for-ext4").length() <= 16,
+            "ext4 volume label must be at most 16 bytes");
+
+        check(RootContainerManager.isSafeManagedPath("/data/local/debian-containers/lab/rootfs"),
+            "Managed container path should be accepted");
+        check(RootContainerManager.isSafeManagedPath("/data/local/debian-containers/lab.img"),
+            "Managed image path should be accepted");
+        check(!RootContainerManager.isSafeManagedPath("/")
+            && !RootContainerManager.isSafeManagedPath("/data")
+            && !RootContainerManager.isSafeManagedPath("/data/local")
+            && !RootContainerManager.isSafeManagedPath("/data/local/debian")
+            && !RootContainerManager.isSafeManagedPath("/data/local/debian-containers")
+            && !RootContainerManager.isSafeManagedPath("/data/local/debian-containers/../debian")
+            && !RootContainerManager.isSafeManagedPath("/sdcard/test.img"),
+            "Unsafe / host / legacy / traversal paths must be rejected");
+
+        // 2. Spec creation, unique IDs, legacy merge & serialization round-trip
+        RootContainerManager.ContainerSpec legacy = RootContainerManager.ContainerSpec.createDefaultLegacy(
+            "/data/local/debian", "/data/local/bin/debian");
+        check(legacy.isDefaultLegacy && !legacy.isImageContainer(),
+            "Legacy default container must be flagged isDefaultLegacy");
+
+        RootContainerManager.ContainerSpec imgSpec = RootContainerManager.ContainerSpec.createManaged(
+            "deb13-img", "Debian 13\tLab", RootContainerManager.TYPE_IMG, "trixie", 8192, true);
+        check(imgSpec.isImageContainer()
+            && "/data/local/debian-containers/deb13-img.img".equals(imgSpec.imagePath)
+            && "/data/local/debian-containers/deb13-img/mnt".equals(imgSpec.rootfsPath)
+            && "/data/local/debian-containers/deb13-img/enter.sh".equals(imgSpec.entryScriptPath)
+            && imgSpec.useNamespaces,
+            "Managed IMG spec paths/flags mismatch");
+
+        RootContainerManager.ContainerSpec dirSpec = RootContainerManager.ContainerSpec.createManaged(
+            "deb12-dir", "Debian 12 Dir", RootContainerManager.TYPE_DIR, "bookworm", 0, true);
+        check(!dirSpec.isImageContainer()
+            && "".equals(dirSpec.imagePath)
+            && "/data/local/debian-containers/deb12-dir/rootfs".equals(dirSpec.rootfsPath),
+            "Managed DIR spec paths mismatch");
+
+        List<RootContainerManager.ContainerSpec> merged = RootContainerManager.mergeWithDefaultLegacy(
+            java.util.Arrays.asList(imgSpec, dirSpec), "/data/local/debian", "/data/local/bin/debian");
+        check(merged.size() == 3 && merged.get(0).isDefaultLegacy,
+            "mergeWithDefaultLegacy must place default legacy container first");
+        check("deb13-img-2".equals(RootContainerManager.ensureUniqueId("deb13-img", merged)),
+            "ensureUniqueId must deduplicate colliding IDs");
+
+        String serialized = RootContainerManager.serializeSpecs(merged);
+        List<RootContainerManager.ContainerSpec> restored = RootContainerManager.deserializeSpecs(serialized);
+        check(restored.size() == 2
+            && "deb13-img".equals(restored.get(0).id)
+            && "Debian 13\tLab".equals(restored.get(0).name)
+            && restored.get(0).isImageContainer()
+            && restored.get(0).imageSizeMb == 8192
+            && restored.get(0).useNamespaces
+            && "deb12-dir".equals(restored.get(1).id)
+            && !restored.get(1).isImageContainer(),
+            "ContainerSpec serialization round-trip failed");
+
+        // 3. Parse batched inspect output
+        String mockInspect =
+            "===DT_CNT_BEGIN===default\n" +
+            "EXISTS=1\nMOUNTED=1\nSCRIPT=1\nPRETTY=Debian GNU/Linux 12 (bookworm)\nSIZE=1.8G\nMOUNTS=6\nSESSIONS=1\n" +
+            "===DT_CNT_END===\n" +
+            "===DT_CNT_BEGIN===deb13-img\n" +
+            "EXISTS=1\nMOUNTED=0\nSCRIPT=1\nIMG_USED=240M\nIMG_VIRT=8.0G\nMOUNTS=0\nSESSIONS=0\n" +
+            "===DT_CNT_END===\n";
+        java.util.Map<String, RootContainerManager.ContainerRuntimeStatus> parsed =
+            RootContainerManager.parseInspectContainersOutput(mockInspect, merged);
+        check(parsed.get("default").exists && parsed.get("default").rootfsMounted
+            && parsed.get("default").activeMountsCount == 6 && parsed.get("default").activeSessionsCount == 1,
+            "Parsed legacy status mismatch");
+        check(parsed.get("deb13-img").exists && !parsed.get("deb13-img").rootfsMounted
+            && "240M / 8.0G".equals(parsed.get("deb13-img").sizeSummary),
+            "Parsed IMG sparse status mismatch: " + parsed.get("deb13-img").sizeSummary);
+
+        // 4. Validate ALL generated POSIX shell scripts with sh -n
+        RootContainerManager.ContainerSpec imgCloneDst = RootContainerManager.ContainerSpec.createManaged(
+            "deb13-img-copy", "Copy IMG", RootContainerManager.TYPE_IMG, "trixie", 16384, true);
+        RootContainerManager.ContainerSpec dirCloneDst = RootContainerManager.ContainerSpec.createManaged(
+            "deb12-dir-copy", "Copy DIR", RootContainerManager.TYPE_DIR, "bookworm", 0, false);
+
+        String[] scripts = {
+            RootContainerManager.buildContainerEntryScript(imgSpec),
+            RootContainerManager.buildContainerEntryScript(dirSpec),
+            RootContainerManager.buildContainerEntryScript(dirCloneDst),
+            RootContainerManager.buildCreateExt4ImageCommand(imgSpec),
+            RootContainerManager.buildInspectContainersCommand(merged),
+            RootContainerManager.buildUnmountContainerCommand(imgSpec),
+            RootContainerManager.buildUnmountContainerCommand(dirSpec),
+            RootContainerManager.buildCloneContainerCommand(imgSpec, imgCloneDst),
+            RootContainerManager.buildCloneContainerCommand(dirSpec, dirCloneDst),
+            RootContainerManager.buildCloneContainerCommand(legacy, imgCloneDst),
+            RootContainerManager.buildCloneContainerCommand(imgSpec, dirCloneDst),
+            RootContainerManager.buildResizeImageCommand(imgSpec, 16384),
+            RootContainerManager.buildDeleteContainerCommand(imgSpec),
+            RootContainerManager.buildDeleteContainerCommand(dirSpec),
+            ChrootManager.buildUnifiedInspectScript("/system/bin/su", imgSpec.rootfsPath, imgSpec.entryScriptPath, imgSpec.imagePath, true)
+        };
+        check(scripts[0].contains("unshare -m -u -i -p -f")
+            && scripts[0].contains("mount -o rprivate none /")
+            && scripts[0].contains("media_rw_data_file")
+            && scripts[0].contains("losetup -d")
+            && scripts[0].contains("mount)"),
+            "IMG entry script missing namespaces, rprivate, SELinux label, mount, or losetup cleanup");
+        check(scripts[12].contains("grep -Fq \"$CH/\" /proc/mounts")
+            && scripts[12].contains("rm -rf \"$BASE\""),
+            "Delete command must guard against active mounts before rm -rf");
+
+        for (int i = 0; i < scripts.length; i++) {
+            Path tmp = Paths.get("/tmp/test-root-container-" + i + ".sh");
+            Files.write(tmp, scripts[i].getBytes(StandardCharsets.UTF_8));
+            try {
+                Process p = new ProcessBuilder("sh", "-n", tmp.toString()).start();
+                int rc = p.waitFor();
+                check(rc == 0, "Root container script #" + i + " failed sh -n with rc=" + rc);
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+        }
+
+        // 5. Safety guards must throw on legacy delete or invalid resize
+        boolean legacyDeleteRejected = false;
+        try {
+            RootContainerManager.buildDeleteContainerCommand(legacy);
+        } catch (IllegalArgumentException expected) {
+            legacyDeleteRejected = true;
+        }
+        check(legacyDeleteRejected, "buildDeleteContainerCommand must refuse deleting legacy default container");
+
+        boolean shrinkRejected = false;
+        try {
+            RootContainerManager.buildResizeImageCommand(imgSpec, 4096);
+        } catch (IllegalArgumentException expected) {
+            shrinkRejected = true;
+        }
+        check(shrinkRejected, "buildResizeImageCommand must reject shrinking or equal size");
+
+        // 6. Reflection API contracts
+        Method instMethod = ChrootInstaller.class.getMethod("installRootContainer",
+            android.content.Context.class, RootContainerManager.ContainerSpec.class,
+            java.util.concurrent.atomic.AtomicBoolean.class, ChrootInstaller.ProgressListener.class);
+        check(Modifier.isPublic(instMethod.getModifiers()),
+            "ChrootInstaller.installRootContainer must be public");
+        Method svcCntMethod = DebianTermService.class.getMethod("createRootContainerSession",
+            RootContainerManager.ContainerSpec.class, TerminalSessionClient.class);
+        check(Modifier.isPublic(svcCntMethod.getModifiers()),
+            "DebianTermService.createRootContainerSession must be public");
+
+        System.out.println("[PASS] Test 35: RootContainerManager (DIR+NS & sparse .img ext4, persistence, 15 sh -n scripts, safety guards)");
     }
 
     private static String fetchText(String urlStr) throws Exception {
