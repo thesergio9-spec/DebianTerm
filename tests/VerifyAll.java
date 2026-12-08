@@ -2606,18 +2606,28 @@ public final class VerifyAll {
         check(pkgScript.contains("/usr/sbin/policy-rc.d")
             && pkgScript.contains("DEBIAN_FRONTEND=noninteractive")
             && pkgScript.contains("--force-confold")
+            && pkgScript.contains("run_apt_safe")
             && pkgScript.contains("trap cleanup EXIT INT TERM"),
             "Package upgrade script missing required safety guards");
 
         String relScript = DebianUpgradeManager.generateReleaseUpgradeCommand("bookworm", "trixie", true);
         check(relScript.contains("usrmerge")
             && relScript.contains(DebianUpgradeManager.DISABLED_REPOS_SUBDIR)
+            && relScript.contains("run_apt_safe")
             && relScript.contains("--without-new-pkgs")
             && relScript.contains("full-upgrade")
             && relScript.contains("ROLLBACK_DIR"),
-            "Release upgrade script missing required 2-phase or rollback guards");
+            "Release upgrade script missing required 2-phase, retry, or rollback guards");
 
-        String[] scripts = { pkgScript, relScript };
+        String hostWrap = DebianUpgradeManager.buildHostUpgradeWrapperCommand(
+            "/bin/true", "/bin/sh", "/tmp/test-pre-upgrade.tar.gz", false, null);
+        check(hostWrap.contains("UPG_RC=$?")
+            && hostWrap.contains("if [ \"$UPG_RC\" -eq 0 ]; then")
+            && hostWrap.contains("rm -f '/tmp/test-pre-upgrade.tar.gz'")
+            && hostWrap.contains("exec /bin/sh"),
+            "Host upgrade wrapper must auto-clean backup only on exit code 0");
+
+        String[] scripts = { pkgScript, relScript, hostWrap };
         for (int i = 0; i < scripts.length; i++) {
             Path tmp = Paths.get("/tmp/test-debian-upgrade-" + i + ".sh");
             Files.write(tmp, scripts[i].getBytes(StandardCharsets.UTF_8));
@@ -2628,6 +2638,26 @@ public final class VerifyAll {
             } finally {
                 Files.deleteIfExists(tmp);
             }
+        }
+
+        // Functional shell test: auto-clean deletes temp backup on rc=0 and keeps it on rc!=0
+        Path fakeBakOk = Files.createTempFile("dt-upg-ok-", ".tar.gz");
+        Path fakeBakFail = Files.createTempFile("dt-upg-fail-", ".tar.gz");
+        try {
+            String okCmd = DebianUpgradeManager.buildHostUpgradeWrapperCommand(
+                "true", "true", fakeBakOk.toString(), false, null);
+            int rcOk = new ProcessBuilder("sh", "-c", okCmd).start().waitFor();
+            check(rcOk == 0 && !Files.exists(fakeBakOk),
+                "Auto-clean wrapper must delete temporary backup when upgrade exits 0");
+
+            String failCmd = DebianUpgradeManager.buildHostUpgradeWrapperCommand(
+                "false", "true", fakeBakFail.toString(), false, null);
+            int rcFail = new ProcessBuilder("sh", "-c", failCmd).start().waitFor();
+            check(rcFail == 0 && Files.exists(fakeBakFail),
+                "Auto-clean wrapper must preserve backup when upgrade exits non-zero");
+        } finally {
+            Files.deleteIfExists(fakeBakOk);
+            Files.deleteIfExists(fakeBakFail);
         }
 
         boolean rejected = false;
@@ -2641,9 +2671,15 @@ public final class VerifyAll {
         Method svcMethod = DebianTermService.class.getMethod("createDebianUpgradeSession",
             boolean.class, String.class, String.class, String.class, String.class, TerminalSessionClient.class);
         check(Modifier.isPublic(svcMethod.getModifiers()),
-            "DebianTermService.createDebianUpgradeSession must be public");
+            "DebianTermService.createDebianUpgradeSession(6) must be public");
+        Method svcMethod7 = DebianTermService.class.getMethod("createDebianUpgradeSession",
+            boolean.class, String.class, String.class, String.class, String.class, String.class, TerminalSessionClient.class);
+        check(Modifier.isPublic(svcMethod7.getModifiers()),
+            "DebianTermService.createDebianUpgradeSession(7) must be public");
+        check(Modifier.isPublic(ChrootManager.class.getMethod("getCachedDebianPrettyName").getModifiers()),
+            "ChrootManager.getCachedDebianPrettyName must be public");
 
-        System.out.println("[PASS] Test 34: In-app DebianUpgradeManager (os-release, 3rd-party repos, sh -n 2-phase & rollback)");
+        System.out.println("[PASS] Test 34: In-app DebianUpgradeManager (os-release, 3rd-party repos, sh -n 2-phase, retry & auto-clean backup)");
     }
 
     private static String fetchText(String urlStr) throws Exception {
