@@ -4,6 +4,7 @@ import com.debianchroot.term.ChrootInstaller;
 import com.debianchroot.term.ChrootManager;
 import com.debianchroot.term.DebianDocumentsProvider;
 import com.debianchroot.term.DebianTermService;
+import com.debianchroot.term.DebianUpgradeManager;
 import com.debianchroot.term.DesktopManager;
 import com.debianchroot.term.ExtraKeysBarView;
 import com.debianchroot.term.PhantomProcessManager;
@@ -167,7 +168,8 @@ public final class VerifyAll {
         testPowerAndResourceOptimizations();
         testSingleShotRootProbeAndCache();
         testMouseTrackingMutualExclusionAndScrollSelectionContract();
-        System.out.println("ALL 33 VERIFICATION TESTS PASSED.");
+        testDebianUpgradeManager();
+        System.out.println("ALL 34 VERIFICATION TESTS PASSED.");
     }
 
     private static void testDecset2026() {
@@ -2539,6 +2541,109 @@ public final class VerifyAll {
             "TerminalView.getSubRowOffsetPixels must be public");
 
         System.out.println("[PASS] Test 33: Mouse tracking mutual exclusion, full-screen scrollCounter & sub-row selection offset");
+    }
+
+    private static void testDebianUpgradeManager() throws Exception {
+        check("bookworm".equals(DebianUpgradeManager.parseOsReleaseCodename(
+            "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nVERSION_CODENAME=bookworm\n", "")),
+            "parseOsReleaseCodename should parse bookworm");
+        check("trixie".equals(DebianUpgradeManager.parseOsReleaseCodename("", "13.0")),
+            "parseOsReleaseCodename should fall back to debian_version 13.0 -> trixie");
+        check("trixie".equals(DebianUpgradeManager.resolveNextCodename("bookworm")),
+            "bookworm next codename must be trixie");
+        check("bookworm".equals(DebianUpgradeManager.resolveNextCodename("bullseye")),
+            "bullseye next codename must be bookworm");
+        check("".equals(DebianUpgradeManager.resolveNextCodename("trixie")),
+            "trixie must have no next codename");
+        check("Debian 13".equals(DebianUpgradeManager.shortDisplayName("Debian GNU/Linux 13 (trixie)")),
+            "shortDisplayName should return Debian 13 for trixie");
+        check("Debian 12".equals(DebianUpgradeManager.shortDisplayName("Debian GNU/Linux 12 (bookworm)")),
+            "shortDisplayName should return Debian 12 for bookworm");
+        check(DebianUpgradeManager.isThirdPartyRepoFilename("tailscale.list"),
+            "tailscale.list must be detected as third-party repo");
+        check(!DebianUpgradeManager.isThirdPartyRepoFilename("debian.sources"),
+            "debian.sources must not be treated as third-party repo");
+        check(!DebianUpgradeManager.isThirdPartyRepoFilename("tailscale.list.bak"),
+            ".bak files must not be treated as third-party repo");
+
+        // Mock PRoot rootfs inspection
+        Path mockRoot = Files.createTempDirectory("dt-upgrade-mock");
+        try {
+            Files.createDirectories(mockRoot.resolve("bin"));
+            Files.createDirectories(mockRoot.resolve("etc/apt/sources.list.d"));
+            Files.write(mockRoot.resolve("bin/bash"), "#!/bin/sh\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(mockRoot.resolve("etc/os-release"),
+                "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nVERSION_CODENAME=bookworm\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(mockRoot.resolve("etc/apt/sources.list.d/tailscale.list"),
+                "deb https://pkgs.tailscale.com/stable/debian bookworm main\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(mockRoot.resolve("etc/apt/sources.list.d/debian.sources"),
+                "Suites: bookworm\n".getBytes(StandardCharsets.UTF_8));
+
+            DebianUpgradeManager.UpgradeState st = DebianUpgradeManager.inspectProotState(
+                mockRoot.toFile(), 3L * 1024L * 1024L * 1024L);
+            check(st.rootfsExists, "Mock PRoot rootfs should be detected");
+            check("bookworm".equals(st.currentCodename), "Mock codename must be bookworm");
+            check("trixie".equals(st.targetCodename), "Mock target codename must be trixie");
+            check(st.canUpgradeRelease(), "bookworm mock should allow release upgrade");
+            check(!st.hasPolicyRcD, "Mock should report missing policy-rc.d");
+            check(st.hasEnoughSpaceForRelease(), "3 GB free should satisfy release space check");
+            check(st.thirdPartyRepoFiles.size() == 1 && "tailscale.list".equals(st.thirdPartyRepoFiles.get(0)),
+                "Mock must detect only tailscale.list, got " + st.thirdPartyRepoFiles);
+        } finally {
+            Files.deleteIfExists(mockRoot.resolve("etc/apt/sources.list.d/tailscale.list"));
+            Files.deleteIfExists(mockRoot.resolve("etc/apt/sources.list.d/debian.sources"));
+            Files.deleteIfExists(mockRoot.resolve("etc/apt/sources.list.d"));
+            Files.deleteIfExists(mockRoot.resolve("etc/apt"));
+            Files.deleteIfExists(mockRoot.resolve("etc/os-release"));
+            Files.deleteIfExists(mockRoot.resolve("etc"));
+            Files.deleteIfExists(mockRoot.resolve("bin/bash"));
+            Files.deleteIfExists(mockRoot.resolve("bin"));
+            Files.deleteIfExists(mockRoot);
+        }
+
+        // Validate generated POSIX sh upgrade scripts with sh -n
+        String pkgScript = DebianUpgradeManager.generatePackageUpgradeCommand();
+        check(pkgScript.contains("/usr/sbin/policy-rc.d")
+            && pkgScript.contains("DEBIAN_FRONTEND=noninteractive")
+            && pkgScript.contains("--force-confold")
+            && pkgScript.contains("trap cleanup EXIT INT TERM"),
+            "Package upgrade script missing required safety guards");
+
+        String relScript = DebianUpgradeManager.generateReleaseUpgradeCommand("bookworm", "trixie", true);
+        check(relScript.contains("usrmerge")
+            && relScript.contains(DebianUpgradeManager.DISABLED_REPOS_SUBDIR)
+            && relScript.contains("--without-new-pkgs")
+            && relScript.contains("full-upgrade")
+            && relScript.contains("ROLLBACK_DIR"),
+            "Release upgrade script missing required 2-phase or rollback guards");
+
+        String[] scripts = { pkgScript, relScript };
+        for (int i = 0; i < scripts.length; i++) {
+            Path tmp = Paths.get("/tmp/test-debian-upgrade-" + i + ".sh");
+            Files.write(tmp, scripts[i].getBytes(StandardCharsets.UTF_8));
+            try {
+                Process p = new ProcessBuilder("sh", "-n", tmp.toString()).start();
+                int rc = p.waitFor();
+                check(rc == 0, "Debian upgrade script #" + i + " failed sh -n with rc=" + rc);
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+        }
+
+        boolean rejected = false;
+        try {
+            DebianUpgradeManager.generateReleaseUpgradeCommand("bookworm;rm -rf /", "trixie", true);
+        } catch (IllegalArgumentException expected) {
+            rejected = true;
+        }
+        check(rejected, "generateReleaseUpgradeCommand must reject unsafe codenames");
+
+        Method svcMethod = DebianTermService.class.getMethod("createDebianUpgradeSession",
+            boolean.class, String.class, String.class, String.class, String.class, TerminalSessionClient.class);
+        check(Modifier.isPublic(svcMethod.getModifiers()),
+            "DebianTermService.createDebianUpgradeSession must be public");
+
+        System.out.println("[PASS] Test 34: In-app DebianUpgradeManager (os-release, 3rd-party repos, sh -n 2-phase & rollback)");
     }
 
     private static String fetchText(String urlStr) throws Exception {
