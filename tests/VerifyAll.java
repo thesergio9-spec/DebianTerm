@@ -2589,6 +2589,14 @@ public final class VerifyAll {
             check(st.canUpgradeRelease(), "bookworm mock should allow release upgrade");
             check(!st.hasPolicyRcD, "Mock should report missing policy-rc.d");
             check(st.hasEnoughSpaceForRelease(), "3 GB free should satisfy release space check");
+            check(!st.isRootHomeLarge(), "Default rootHomeBytes=-1 must not be treated as large");
+            st.rootHomeBytes = 500L * 1024L * 1024L;
+            check(!st.isRootHomeLarge(), "500 MB /root must not be treated as large");
+            st.rootHomeBytes = DebianUpgradeManager.LARGE_ROOT_HOME_BYTES;
+            check(st.isRootHomeLarge(), "2 GB /root must be treated as large");
+            st.rootHomeBytes = -1L;
+            st.rootHomeTooLarge = true;
+            check(st.isRootHomeLarge(), "rootHomeTooLarge flag must report large /root");
             check(st.thirdPartyRepoFiles.size() == 1 && "tailscale.list".equals(st.thirdPartyRepoFiles.get(0)),
                 "Mock must detect only tailscale.list, got " + st.thirdPartyRepoFiles);
         } finally {
@@ -2609,8 +2617,12 @@ public final class VerifyAll {
             && pkgScript.contains("DEBIAN_FRONTEND=noninteractive")
             && pkgScript.contains("--force-confold")
             && pkgScript.contains("run_apt_safe")
+            && pkgScript.contains("autoremove --purge")
+            && pkgScript.contains("deinstall ok config-files")
+            && pkgScript.contains("dpkg --purge")
+            && pkgScript.contains("dpkg --audit")
             && pkgScript.contains("trap cleanup EXIT INT TERM"),
-            "Package upgrade script missing required safety guards");
+            "Package upgrade script missing required safety, rc-cleanup, or audit guards");
 
         String relScript = DebianUpgradeManager.generateReleaseUpgradeCommand("bookworm", "trixie", true);
         check(relScript.contains("usrmerge")
@@ -2618,8 +2630,17 @@ public final class VerifyAll {
             && relScript.contains("run_apt_safe")
             && relScript.contains("--without-new-pkgs")
             && relScript.contains("full-upgrade")
+            && relScript.contains("autoremove --purge")
+            && relScript.contains("deinstall ok config-files")
+            && relScript.contains("dpkg --purge")
+            && relScript.contains("moved-repos.txt")
+            && relScript.contains("Dir::Etc::sourceparts=")
+            && relScript.contains("REENABLED_REPOS")
+            && relScript.contains("STILL_PAUSED_REPOS")
+            && relScript.contains("RUNNING_DAEMONS")
+            && relScript.contains("POST_AUDIT")
             && relScript.contains("ROLLBACK_DIR"),
-            "Release upgrade script missing required 2-phase, retry, or rollback guards");
+            "Release upgrade script missing required 2-phase, retry, rc-purge, repo-reenable, or rollback guards");
 
         String hostWrap = DebianUpgradeManager.buildHostUpgradeWrapperCommand(
             "/bin/true", "/bin/sh", "/tmp/test-pre-upgrade.tar.gz", false, null);
@@ -2660,6 +2681,32 @@ public final class VerifyAll {
         } finally {
             Files.deleteIfExists(fakeBakOk);
             Files.deleteIfExists(fakeBakFail);
+        }
+
+        // Functional shell test: rc-diffing preserves pre-existing rc pkgs and selects only newly created ones
+        Path preRcFile = Files.createTempFile("dt-pre-rc-", ".txt");
+        try {
+            Files.write(preRcFile, "old-kept-pkg\n".getBytes(StandardCharsets.UTF_8));
+            String rcDiffCmd =
+                "PRE_RC_FILE='" + preRcFile.toString() + "'; " +
+                "NEW_RC_PKGS=\"$(printf 'install ok installed|bash\\n" +
+                "deinstall ok config-files|old-kept-pkg\\n" +
+                "deinstall ok config-files|python3.11-minimal\\n" +
+                "deinstall ok config-files|libglib2.0-0:arm64\\n' | while IFS='|' read -r st pkg; do " +
+                "  if [ \"$st\" = \"deinstall ok config-files\" ] && [ -n \"$pkg\" ]; then " +
+                "    if ! grep -Fxq \"$pkg\" \"$PRE_RC_FILE\" 2>/dev/null; then " +
+                "      printf '%s ' \"$pkg\"; " +
+                "    fi; " +
+                "  fi; " +
+                "done || true)\"; " +
+                "printf '%s' \"$NEW_RC_PKGS\"";
+            Process pRc = new ProcessBuilder("sh", "-c", rcDiffCmd).start();
+            String rcOut = new String(pRc.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            check(pRc.waitFor() == 0, "rc-diffing shell command must exit 0");
+            check("python3.11-minimal libglib2.0-0:arm64".equals(rcOut),
+                "rc-diffing must exclude pre-existing rc pkg and include only new rc pkgs, got: '" + rcOut + "'");
+        } finally {
+            Files.deleteIfExists(preRcFile);
         }
 
         boolean rejected = false;
