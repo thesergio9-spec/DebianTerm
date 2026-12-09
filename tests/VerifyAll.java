@@ -171,7 +171,8 @@ public final class VerifyAll {
         testMouseTrackingMutualExclusionAndScrollSelectionContract();
         testDebianUpgradeManager();
         testRootContainerManager();
-        System.out.println("ALL 35 VERIFICATION TESTS PASSED.");
+        testCleanMultiLineSelectionCopy();
+        System.out.println("ALL 36 VERIFICATION TESTS PASSED.");
     }
 
     private static void testDecset2026() {
@@ -2891,6 +2892,99 @@ public final class VerifyAll {
             "DebianTermService.createRootContainerSession must be public");
 
         System.out.println("[PASS] Test 35: RootContainerManager (DIR+NS & sparse .img ext4, persistence, 15 sh -n scripts, safety guards)");
+    }
+
+    private static void testCleanMultiLineSelectionCopy() {
+        // 1. Stale mLineWrap bug after CSI 2 J / CSI K / explicit LF
+        RecordingOutput out = new RecordingOutput();
+        TerminalEmulator em = new TerminalEmulator(out, 20, 6, 10, 20, 100, new StubSessionClient());
+        // Wrap row 0 onto row 1 (sets mLineWrap=true on row 0)
+        feed(em, "12345678901234567890EXTRA");
+        check(em.getScreen().getLineWrap(0), "Row 0 should wrap after 25 chars on 20-col screen");
+
+        // TUI full screen clear + redraw shorter lines on rows 0..1
+        feed(em, "\033[2J\033[H" + "Hola\r\nMundo");
+        check(!em.getScreen().getLineWrap(0), "CSI 2 J must clear stale mLineWrap on row 0");
+        String afterClear = em.getSelectedText(0, 0, 19, 1);
+        check("Hola\nMundo".equals(afterClear),
+            "Copy after CSI 2 J must not leak trailing spaces or drop newline, got: '" + afterClear.replace("\n", "\\n") + "'");
+
+        // Wrap row 2, then erase line (CSI 2 K) and write short line
+        feed(em, "\033[3;1H" + "ABCDEFGHIJKLMNOPQRSTUVWX");
+        check(em.getScreen().getLineWrap(2), "Row 2 should wrap");
+        feed(em, "\033[3;1H\033[2K" + "LineaA\r\nLineaB");
+        check(!em.getScreen().getLineWrap(2), "CSI 2 K must clear stale mLineWrap");
+        String afterEol = em.getSelectedText(0, 2, 19, 3);
+        check("LineaA\nLineaB".equals(afterEol),
+            "Copy after CSI 2 K must be clean, got: '" + afterEol.replace("\n", "\\n") + "'");
+
+        // Wrap row 0 again, then move with CUP and emit explicit LF without clearing
+        feed(em, "\033[1;1H" + "12345678901234567890ZZ");
+        check(em.getScreen().getLineWrap(0), "Row 0 should wrap again");
+        feed(em, "\033[1;1H" + "Short\033[K\r\nNext\033[K");
+        check(!em.getScreen().getLineWrap(0), "CSI K + explicit LF must clear stale mLineWrap");
+        String afterLf = em.getSelectedText(0, 0, 19, 1);
+        check("Short\nNext".equals(afterLf),
+            "Copy after explicit LF must not leak spaces, got: '" + afterLf.replace("\n", "\\n") + "'");
+
+        // 2. Genuine wraps vs TUI-padded wrapped rows & NBSP trimming
+        TerminalEmulator em2 = new TerminalEmulator(new RecordingOutput(), 20, 6, 10, 20, 100, new StubSessionClient());
+        // Mid-word URL wrap (0 trailing spaces)
+        feed(em2, "https://example.com/path\r\n");
+        String url = em2.getSelectedText(0, 0, 19, 1);
+        check("https://example.com/path".equals(url),
+            "Mid-word wrapped URL must join cleanly, got: '" + url + "'");
+
+        // Word-boundary wrap (exactly 1 trailing space at col 19)
+        feed(em2, "\033[2J\033[H" + "hello world this is fine\r\n");
+        String prose = em2.getSelectedText(0, 0, 19, 1);
+        check("hello world this is fine".equals(prose),
+            "Single word-space wrap must keep exactly 1 space, got: '" + prose + "'");
+
+        // TUI-padded wrapped row (2+ trailing spaces filling width before wrapping to next row)
+        feed(em2, "\033[2J\033[H" + "Texto          " + "     Siguiente");
+        String padded = em2.getSelectedText(0, 0, 19, 1);
+        check("Texto\nSiguiente".equals(padded),
+            "TUI-padded wrapped row must strip padding spaces and break line, got: '" + padded.replace("\n", "\\n") + "'");
+
+        // Trailing NBSP (\u00A0) on non-wrapped line must be trimmed
+        feed(em2, "\033[2J\033[H" + "cmd   \u00A0\r\nnext");
+        String nbsp = em2.getSelectedText(0, 0, 19, 1);
+        check("cmd\nnext".equals(nbsp),
+            "Trailing NBSP + spaces must be trimmed, got: '" + nbsp.replace("\n", "\\n") + "'");
+
+        // 3. TextSelectionCursorController.cleanSelectedText multi-line dedent & cleanup
+        String tuiMargin = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "Linea 1   \n  Linea 2   \n  Linea 3  ", "  Linea 1", 2, 0, 2);
+        check("Linea 1\nLinea 2\nLinea 3".equals(tuiMargin),
+            "Common 2-space TUI margin must be stripped from lines 2..N, got: '" + tuiMargin.replace("\n", "\\n") + "'");
+
+        String tuiMarginCol0 = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "  Linea 1\n  Linea 2\n", "  Linea 1", 0, 0, 2);
+        check("Linea 1\nLinea 2".equals(tuiMarginCol0),
+            "Common margin from col 0 + trailing blank line must be cleaned, got: '" + tuiMarginCol0.replace("\n", "\\n") + "'");
+
+        String pyCode = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "def f():\n        if True:\n            return 1", "    def f():", 4, 0, 2);
+        check("def f():\n    if True:\n        return 1".equals(pyCode),
+            "Relative Python indentation must be preserved while stripping 4-space TUI margin, got: '" + pyCode.replace("\n", "\\n") + "'");
+
+        String midStart = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "parte final\n  segunda linea", "  primera parte final", 10, 0, 1);
+        check("parte final\nsegunda linea".equals(midStart),
+            "Mid-line start on 2-space TUI must still strip 2-space margin from row 2, got: '" + midStart.replace("\n", "\\n") + "'");
+
+        String singleTrim = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "  echo\u00A0hola   ", "  echo\u00A0hola   ", 0, 0, 0);
+        check("echo hola".equals(singleTrim),
+            "Single-line clean copy must normalize NBSP and trim outer spaces, got: '" + singleTrim + "'");
+
+        String keepInnerBlank = com.termux.view.textselection.TextSelectionCursorController.cleanSelectedText(
+            "\n  Parrafo 1\n   \n  Parrafo 2\n  ", "", 0, 0, 4);
+        check("Parrafo 1\n\nParrafo 2".equals(keepInnerBlank),
+            "Must strip outer empty lines while preserving inner blank line, got: '" + keepInnerBlank.replace("\n", "\\n") + "'");
+
+        System.out.println("[PASS] Test 36: Clean multi-line text selection copy (stale mLineWrap fix, padded-wrap/NBSP trim & smart dedent)");
     }
 
     private static String fetchText(String urlStr) throws Exception {
