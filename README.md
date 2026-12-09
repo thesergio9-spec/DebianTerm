@@ -17,6 +17,10 @@
   </a>
 </p>
 
+> [!IMPORTANT]
+> **Active development has moved to [thesergio9-spec/DebianTerm-Rust](https://github.com/thesergio9-spec/DebianTerm-Rust)** (the official **Rust-Hybrid** edition of DebianTerm).
+> It uses the same package ID (`com.debianchroot.term`) and signing key, includes **automatic Java fallback** when a native ABI isn't present, delivers up to **6× faster** terminal rendering / **3× faster** Sixel & `.tar.xz`, and can be installed directly over `v2.5.4` without losing data or containers. This repository remains archived at **`v2.5.4`** as the final pure-Java legacy release.
+
 **DebianTerm** (`v2.5.4`) is a complete **Debian 12 (Bookworm) / Debian 13 (Trixie) installer, multi-container manager, terminal emulator, and hybrid graphical desktop** for Android built around Termux's terminal engine (`terminal-emulator` and `terminal-view`). It launches with an **automatic device requirements check**, a **Terminal (CLI) vs. Graphical Desktop** selector, and **two independent execution paths**:
 
 1. **Path 1 — Rooted (Native Chroot):** native Linux kernel performance and real mounts for Magisk, KernelSU, or APatch devices.
