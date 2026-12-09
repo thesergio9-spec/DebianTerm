@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thesergio9-spec/DebianTerm/releases/tag/v2.5.3">
-    <img src="https://img.shields.io/badge/release-v2.5.3-D70A53?style=flat-square" alt="Release v2.5.3">
+  <a href="https://github.com/thesergio9-spec/DebianTerm/releases/tag/v2.5.4">
+    <img src="https://img.shields.io/badge/release-v2.5.4-D70A53?style=flat-square" alt="Release v2.5.4">
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/license-GPLv3-blue?style=flat-square" alt="Licencia GPLv3">
@@ -17,7 +17,7 @@
   </a>
 </p>
 
-**DebianTerm** (`v2.5.3`) es un **instalador completo de Debian 12 (Bookworm)** y emulador de terminal + escritorio gráfico para Android basado en el motor y teclado de Termux (`terminal-emulator` y `terminal-view`), con **verificación de requerimientos mínimos al iniciar**, selector **Terminal (CLI) vs Modo Gráfico Híbrido** y **dos caminos de ejecución totalmente funcionales**:
+**DebianTerm** (`v2.5.4`) es un **instalador completo de Debian 12 (Bookworm) / Debian 13 (Trixie)**, gestor multicontenedor Root y emulador de terminal + escritorio gráfico para Android basado en el motor y teclado de Termux (`terminal-emulator` y `terminal-view`), con **verificación de requerimientos mínimos al iniciar**, selector **Terminal (CLI) vs Modo Gráfico Híbrido** y **dos caminos de ejecución totalmente funcionales**:
 
 1. **Camino 1 — Con Root (Chroot Nativo)**: máximo rendimiento del kernel Linux y montajes reales para dispositivos con Magisk, KernelSU o APatch.
 2. **Camino 2 — Sin Root (PRoot Integrado)**: motor `PRoot` empaquetado directamente en el APK (`arm64-v8a` y `armeabi-v7a`), **100% independiente de Termux**, para dispositivos sin acceso root.
@@ -46,7 +46,7 @@ Coexiste de forma independiente junto a Termux (`com.termux`) usando su propio p
 
 Descarga el APK compilado desde la última Release:
 
-- **[DebianTerm.apk (v2.5.3)](https://github.com/thesergio9-spec/DebianTerm/releases/download/v2.5.3/DebianTerm.apk)**
+- **[DebianTerm.apk (v2.5.4)](https://github.com/thesergio9-spec/DebianTerm/releases/download/v2.5.4/DebianTerm.apk)**
 
 ---
 
@@ -61,7 +61,7 @@ DebianTerm es software libre sin publicidad, sin telemetría y con código verif
 
 ---
 
-## 🚀 Características Principales (`v2.5.3`)
+## 🚀 Características Principales (`v2.5.4`)
 
 ### 1. Panel de Inicio y Verificación de Requerimientos Mínimos
 Al abrir la app se ejecuta automáticamente un diagnóstico (`SystemRequirements`) antes de instalar o iniciar Debian 12:
@@ -76,13 +76,14 @@ Al abrir la app se ejecuta automáticamente un diagnóstico (`SystemRequirements
 - **Visor VNC Integrado (`RfbClient` + `VncCanvasView` + `Xtigervnc`)**: cliente RFB 3.8 puro en Java (`Raw`, `CopyRect`, `Zlib`, `DesktopSize`, redimensión dinámica en vivo mediante `ExtendedDesktopSize` `-308` / `SetDesktopSize` `251` sin reiniciar `Xtigervnc`, portapapeles `ServerCutText`, pausa automática de fotogramas en segundo plano vía `RfbClient.setPaused` al minimizar o volver a CLI/Inicio, y escritura FIFO asíncrona en segundo plano) conectado a `127.0.0.1:5901` con soporte **Vertical** y **`Ajustar`**, modos **Touchpad** y **Táctil directo**, pellizco-zoom, teclado X11 e intercambio rápido `>_ Term`.
 - **Instalador de escritorio en 1 toque**: instala **XFCE4 (Completo)** o **LXDE (Ligero)** con `xkb-data`, `dbus-x11` y TigerVNC.
 
-### 3. Dos Caminos de Instalación y Ejecución Debian 12
-- **Camino 1 — Con Root (Chroot Nativo)**: detección segura de `/data/local/debian`, script `/data/local/bin/debian` con aislamiento `env -i`, montajes con `timeout 5`, contador `/dev/chroot_sessions` con desmontaje automático al cerrar la última sesión y subcomandos `status`, `stop`/`umount`, `exec`.
+### 3. Dos Caminos de Ejecución, Multicontenedor Root y Actualización Segura de Debian
+- **Camino 1 — Con Root (Chroot Nativo + Gestor Multicontenedor `RootContainerManager`)**: detecta y protege sin modificar tu instalación principal en `/data/local/debian` (`★ Sistema principal`) y permite crear, gestionar y abrir en paralelo **múltiples contenedores Debian 12/13** en `/data/local/debian-containers/` en dos formatos: **carpetas aisladas con Linux namespaces** (`unshare -m -u -i -p -f`, `/proc` y `hostname` propios, `setsid` con job control completo y fallback automático a chroot clásico) o **imágenes sparse `ext4` `.img`** (presets de 4 a 32 GB, etiquetado SELinux compatible en Android 15 Enforcing, clonación sparse entre formatos `IMG↔DIR`, expansión offline con `truncate` + `e2fsck` + `resize2fs` y borrado seguro protegido por montajes). Incluye soporte `/product/bin/su` (Magisk 31+), aislamiento `env -i`, contador `/dev/chroot_sessions` y subcomandos `status`, `stop`/`umount`, `exec`.
 - **Camino 2 — Sin Root (PRoot Integrado)**: binarios `libproot.so`, `libproot_loader.so`, `libproot_loader32.so`, extractor Java `TarExtractor` (`USTAR`, `PAX`, `GNU LongName`, symlinks, hardlinks, omisión de `/dev/*`, protección *path traversal*), DNS (`1.1.1.1`, `8.8.8.8`), `aid_inet`, APT sin sandbox, auto-detección `PROOT_NO_SECCOMP` y **`setup-storage`**.
+- **Asistente Seguro de Actualización Debian (`DebianUpgradeManager`)**: actualiza paquetes (`apt full-upgrade`) o realiza saltos oficiales de versión en 2 fases (`Debian 11 → 12`, `Debian 12 → 13`) desde la app en Root, PRoot y contenedores secundarios. Inyecta `policy-rc.d` temporal, conserva tus configuraciones (`--force-confold`), verifica `usrmerge`, revierte `/etc/apt` si falla `apt update`, reintenta errores transitorios de `dpkg` en PRoot (`run_apt_safe`), valida y reactiva automáticamente repositorios de terceros compatibles al terminar, purga solo residuos `rc` nuevos, detecta `/root` grandes (> 2 GB) antes del respaldo opcional `.tar.gz` (con autolimpieza al terminar bien) y actualiza etiquetas dinámicas (`Debian 12` / `Debian 13`).
 
 ### 4. Menú Lateral Simplificado, Antirebobinado y Productividad
 - **Menú Lateral Compacto de 3 Filas:** organiza las acciones en 3 filas inferiores (**`+ Nueva sesión`** -> selector Root / PRoot / Shell Android; **`Wake`** + **`Herramientas`** -> Snippets / `setup-storage` / SAF / Respaldos / Autoarranque; **`Inicio` / `Ajustes` / `Acerca`**), dejando mucho más espacio libre para sesiones activas.
-- **Motor Antirebobinado para Conversaciones Largas (`v2.4.2`):** cola PTY de 128 KB con drenaje en ráfaga (512 KB / 12 ms), `DECSET 2026` extendido hasta 1000 ms (guardia de inactividad de 250 ms), coalescencia tras borrados completos `CSI 2 J` / `3 J` (16–64 ms), preservación del scroll al leer arriba durante redibujados `CSI 3 J` e histéresis de altura sin falsos `SIGWINCH` al abrir teclado o barras (`🔍` / `📝`).
+- **Motor Antirebobinado y Selección de Texto Precisa:** cola PTY de 128 KB con drenaje en ráfaga (512 KB / 12 ms), `DECSET 2026` extendido hasta 1000 ms (guardia de inactividad de 250 ms), coalescencia tras borrados completos `CSI 2 J` / `3 J` (16–64 ms), preservación del scroll al leer arriba durante redibujados `CSI 3 J`, sincronización exacta de selección de texto con desplazamiento/scroll y modos de ratón `DECSET`, e histéresis de altura sin falsos `SIGWINCH` al abrir teclado o barras (`🔍` / `📝`).
 - **Salida Segura con `exit` y Wake Lock Persistente:** al ejecutar `exit` en la única sesión interactiva activa cierra Wake/WiFi Lock, detiene `DebianTermService` y cierra la app (`finishAndRemoveTask`); con varias sesiones abiertas solo cierra esa pestaña. Al activar o desactivar Wake Lock manualmente desde el menú lateral o notificación (`Activar Wake` / `Soltar Wake`), su estado persiste entre sesiones y reinicios.
 - **Gráficos Sixel inline (`SixelDecoder` / `SixelImage`):** decodificador nativo DEC VT340/XTerm (`img2sixel`, `chafa`, `lsix`, `gnuplot`), reporte DA1 (`;4;`) y `XTSMGRAPHICS` (`256` colores), anclaje al *scrollback* y demo directa en **Ajustes rápidos**.
 - **Búsqueda en Terminal (`TerminalSearch`) sobre 10,000 líneas:** historial ampliado a 10,000 filas con sensibilidad `Aa`, `▲`/`▼` y copia rápida.
@@ -106,13 +107,13 @@ DebianTerm/
 │   └── ISSUE_TEMPLATE/          # Plantillas de bug y sugerencias
 ├── LICENSE                      # GNU GPL v3
 ├── src/
-│   ├── com/debianchroot/term/   # UI, Dashboard, Drawer, Chroot/PRoot, SAF, Backups, VNC, X11 y Sixel
+│   ├── com/debianchroot/term/   # UI, Dashboard, Drawer, Chroot/Contenedores Root, Upgrade, PRoot, SAF, Backups, VNC, X11 y Sixel
 │   ├── com/termux/terminal/     # Motor PTY con DECSET 2026, modo Pan y decodificador Sixel
 │   ├── com/termux/view/         # Renderizador terminal con Sixel inline y gestos
 │   └── com/termux/x11/          # Puente X11 Nativo Lorie (CmdEntryPoint, ICmdEntryInterface, LorieView, MainActivity)
 ├── libs/                        # Bibliotecas JAR (annotation-1.5.0, xz-1.9)
 ├── jniLibs/                     # Binarios nativos arm64-v8a y armeabi-v7a (libtermux.so, libXlorie.so, PRoot)
-├── tests/                       # Suite de 32 pruebas unitarias en JVM (VerifyAll.java)
+├── tests/                       # Suite de 35 pruebas unitarias en JVM (VerifyAll.java)
 ├── setup-deps.sh                # Descarga componentes base Termux, JARs, libXlorie.so y PRoot (SHA-256)
 └── build.sh                     # Compilación completa (aapt2, javac, d8, zipalign, apksigner)
 ```
@@ -134,7 +135,7 @@ El APK firmado se genera en `build/DebianTerm-release.apk`.
 
 ## 🧪 Pruebas Unitarias
 
-La suite [VerifyAll.java](tests/VerifyAll.java) valida en JVM **32 pruebas clave** (`DECSET 2026`, modo Pan, redibujados sincronizados `>100 KB` y coalescencia de borrado, preservación de scroll `CSI 3 J` / 10,000 líneas, salida segura tras `exit` y sincronización de notificación Wake Lock, parser LXC/SHA-256, scripts `sh -n` y fallback `exec` Root, temas de color, requisitos, `TarExtractor`, PRoot, cierre suave, scripts gráficos XFCE4/LXDE, cliente RFB 3.8, sesiones, `setup-storage`, `PhantomProcessManager`, `TerminalSearch`, `SnippetManager`, `DebianDocumentsProvider`, `BackupManager` `.tar.gz`, Teclas Extra / Nerd Font TTF, `BootReceiver`, `SixelDecoder`, `TerminalEmulator` Sixel, contrato JNI/ELF X11 nativo integrado, orientación/resolución `Ajustar`, limpieza de procesos X11/VNC huérfanos + redimensión RFB en vivo, optimizaciones de energía/CPU con barrido `/proc` seguro ante `ESRCH`, pausa/reanudación RFB, cursor X11 adaptativo y `WifiLock` eficiente, y sonda `su` unificada de 1 sola llamada con deduplicación canónica y caché TTL):
+La suite [VerifyAll.java](tests/VerifyAll.java) valida en JVM **35 pruebas clave** (`DECSET 2026`, modo Pan, redibujados sincronizados `>100 KB` y coalescencia de borrado, preservación de scroll `CSI 3 J` / 10,000 líneas, salida segura tras `exit` y sincronización de notificación Wake Lock, parser LXC/SHA-256, scripts `sh -n` y fallback `exec` Root, temas de color, requisitos, `TarExtractor`, PRoot, cierre suave, scripts gráficos XFCE4/LXDE, cliente RFB 3.8, sesiones, `setup-storage`, `PhantomProcessManager`, `TerminalSearch`, `SnippetManager`, `DebianDocumentsProvider`, `BackupManager` `.tar.gz`, Teclas Extra / Nerd Font TTF, `BootReceiver`, `SixelDecoder`, `TerminalEmulator` Sixel, contrato JNI/ELF X11 nativo integrado, orientación/resolución `Ajustar`, limpieza de procesos X11/VNC huérfanos + redimensión RFB en vivo, optimizaciones de energía/CPU con barrido `/proc` seguro ante `ESRCH`, pausa/reanudación RFB, cursor X11 adaptativo y `WifiLock` eficiente, sonda `su` unificada de 1 sola llamada con deduplicación canónica y caché TTL, sincronización de selección de texto con scroll/ratón `DECSET`, `DebianUpgradeManager` con scripts `sh -n` en 2 fases, rollback `/etc/apt`, reactivación validada de repos de terceros, purga diferencial `rc` y guardia de `/root` grande, y `RootContainerManager` para carpetas+Namespaces e imágenes sparse `ext4` `.img` con 15 scripts `sh -n` y protecciones de montaje/borrado):
 
 ```bash
 javac -encoding UTF-8 -cp build/classes:/opt/android-sdk/android.jar:libs/xz-1.9.jar -d build/test-classes tests/VerifyAll.java
